@@ -54,6 +54,8 @@ on:
       - "Dependabot Updates"
       - "Dependency Graph"
       - "CodeQL"
+      - "GitHub Clone Tracking \\u2192 data/clone-data.rvf"
+      - "nvsim Dashboard \\u2192 GitHub Pages"
     types: [completed]
 
 permissions:
