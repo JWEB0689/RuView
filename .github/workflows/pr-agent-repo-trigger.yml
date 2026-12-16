@@ -3,6 +3,15 @@ name: PR-Agent + Sign-off
 # Copy this file into each repo's .github/workflows/ directory.
 # It wires every Gemini Muse slash command (comment /help on a PR)
 # and /sign-off so they only run when JWEB0689 explicitly comments them on a PR.
+#
+# v8 (Dec 16 2026): unified loop — auto-merge evaluation on CI completion
+# and on review-state updates. Every PR auto-merges when green (review
+# clean + real checks green); failing checks/findings go to autofix on
+# the PR branch; a post-merge default-branch failure becomes an Auto-PR
+# fix PR that loops through the same path. Opt out per PR with the
+# muse:no-auto-merge label or /auto-merge off.
+# The workflow_run list below is per-repo: the deploy script replaces it
+# with that repo's real (non-bot) workflow names.
 
 on:
   issue_comment:
@@ -11,11 +20,65 @@ on:
     types: [opened, ready_for_review, reopened, review_requested, synchronize]
   pull_request_review_comment:
     types: [created]
+  pull_request_review:
+    types: [submitted]
+  workflow_run:
+    # __AUTO_MERGE_WORKFLOWS__ (deploy script injects this repo's CI names)
+    workflows:
+      - "AetherArena harness gate (ADR-149)"
+      - ".github/workflows/ai-code-reviewer.yml"
+      - "Bench Regression Guard"
+      - "BFI Research Tools"
+      - "BFLD MQTT Integration"
+      - "Continuous Deployment"
+      - "Continuous Integration"
+      - "GitHub Clone Tracking \u2192 data/clone-data.rvf"
+      - "Cog HA-Matter Release"
+      - "CSI data policy (ADR-299)"
+      - "Dashboard a11y + cross-browser"
+      - "nvsim Dashboard \u2192 GitHub Pages"
+      - "Desktop Release"
+      - "Firmware CI"
+      - "Firmware QEMU Tests (ADR-061)"
+      - "Fix-Marker Regression Guard"
+      - "iPhone LiDAR integration"
+      - "Model release gate (ADR-298)"
+      - "ADR-115 MQTT integration tests"
+      - "Nightly SOTA research agent"
+      - "npm packages"
+      - "nvsim-server \u2192 ghcr.io"
+      - "pip-release"
+      - "Point Cloud Viewer \u2192 GitHub Pages"
+      - "Python Package CI"
+      - "README visual asset validation"
+      - "W1700K RF diagnostics"
+      - "RuForecast Rust CI"
+      - "ruview device e2e"
+      - "RuView harness flywheel"
+      - "ruview-kernel npm"
+      - "ruview npm release"
+      - "ruview-swarm CI guard"
+      - "Security Scanning"
+      - "semconv"
+      - "wifi-densepose sensing-server \u2192 Docker Hub + ghcr.io"
+      - "three.js demos \u2192 GitHub Pages"
+      - "Update vendor submodules"
+      - "Verify Pipeline Determinism"
+      - "Copilot"
+      - "GitHub Advanced Security"
+      - "Copilot cloud agent"
+      - "Dependabot Updates"
+      - "Dependency Graph"
+      - "CodeQL"
+    types: [completed]
 
 permissions:
   contents: write
   pull-requests: write
   issues: write
+  checks: read
+  statuses: read
+  actions: read
 
 jobs:
   # Command-only PR-Agent — runs only when JWEB0689 comments /review, /improve, /describe, or /ask
@@ -79,6 +142,43 @@ jobs:
   ask-line:
     if: ${{ github.event_name == 'pull_request_review_comment' && github.event.action == 'created' && github.event.pull_request.state == 'open' && github.event.sender.login == 'JWEB0689' && startsWith(github.event.comment.body, '/ask') }}
     uses: JWEB0689/pr-agent-settings/.github/workflows/pr_agent.yml@main
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
+
+  # Auto-merge evaluation when a real CI workflow finishes on a PR branch.
+  # Bot workflows are never watched (the list above excludes them), so this
+  # cannot loop on its own completion.
+  auto-merge-ci:
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != github.event.repository.default_branch }}
+    uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_auto_merge.yml@main
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
+
+  # Auto-merge evaluation when Gemini Muse records fresh review state
+  # (the review comment upsert carries the muse-state marker). This is
+  # the path that merges no-CI repos once the review comes back clean.
+  auto-merge-review:
+    if: ${{ github.event_name == 'issue_comment' && (github.event.action == 'created' || github.event.action == 'edited') && github.event.issue.pull_request && github.event.issue.state == 'open' && contains(github.event.comment.body, '<!-- muse-state-b64:') }}
+    uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_auto_merge.yml@main
+    with:
+      pr_number: ${{ github.event.issue.number }}
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
+      MANIFEST_AGENT_KEY: ${{ secrets.MANIFEST_AGENT_KEY }}
+
+  # Auto-merge re-evaluation when a review is submitted (Copilot second
+  # review finishing unblocks the gate; Gemini Muse reviews are comments,
+  # covered by auto-merge-review above).
+  auto-merge-copilot:
+    if: ${{ github.event_name == 'pull_request_review' && github.event.pull_request.state == 'open' && contains(github.event.review.user.login, 'copilot') }}
+    uses: JWEB0689/pr-agent-settings/.github/workflows/reusable_auto_merge.yml@main
+    with:
+      pr_number: ${{ github.event.pull_request.number }}
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       MANIFEST_AGENT_URL: ${{ secrets.MANIFEST_AGENT_URL }}
